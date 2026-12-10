@@ -252,13 +252,7 @@ class AnimeWwise(QMainWindow):
 		self.pckLoadTypeCombo.currentIndexChanged.connect(self.loadTypeChange)
 		self.loadType = "folder"
 
-		self.customMaps = []
-		self.loadCustomMapIndex = len(self.maps) + 1
-		self.assetMap.addItems([
-			"No map",
-			*[f'{e["game"]} - v{e["version"]}' for e in self.maps],
-			"Load custom map..."
-		])
+		self.assetMap.addItems(["No map", *[f'{e["game"]} - v{e["version"]}' for e in self.maps]])
 
 		self.setExtractionState(False)
 
@@ -287,11 +281,7 @@ class AnimeWwise(QMainWindow):
 		self.mappingGroup = QActionGroup(self)
 		self.mappingGroup.setExclusive(True)
 		self.mappingActions = []
-		map_names = [
-			"No map",
-			*[f'{e["game"]} - v{e["version"]}' for e in self.maps],
-			"Load custom map..."
-		]
+		map_names = ["No map", *[f'{e["game"]} - v{e["version"]}' for e in self.maps]]
 		for index, name in enumerate(map_names):
 			action = QAction(name, self)
 			action.setCheckable(True)
@@ -449,21 +439,13 @@ class AnimeWwise(QMainWindow):
 	def getSelectedMap(self):
 		if self.selectedMapIndex == 0:
 			return None
-		if self.selectedMapIndex <= len(self.maps):
-			return self.maps[self.selectedMapIndex-1]["name"]
-		custom_index = self.selectedMapIndex - self.loadCustomMapIndex - 1
-		if 0 <= custom_index < len(self.customMaps):
-			return self.customMaps[custom_index]
-		return None
+		return self.maps[self.selectedMapIndex-1]["name"]
 
 	def selectMapAction(self, action):
 		self.selectAssetMap(action.data())
 
 	def selectAssetMap(self, index):
 		index = int(index)
-		if index == self.loadCustomMapIndex:
-			self.loadCustomMap()
-			return
 		if index == self.selectedMapIndex:
 			return
 
@@ -474,41 +456,6 @@ class AnimeWwise(QMainWindow):
 			self.assetMap.setCurrentIndex(index)
 			self.assetMap.blockSignals(previous_block_state)
 		self.applyMapping()
-
-	def loadCustomMap(self):
-		mapping_file, _ = QFileDialog.getOpenFileName(
-			self,
-			"Select custom asset map",
-			"",
-			"Mapping files (*.map *.json *.tsv);;MAP files (*.map);;JSON files (*.json);;TSV files (*.tsv)"
-		)
-		if not mapping_file:
-			self.restoreMapSelection()
-			return
-
-		mapping_file = os.path.abspath(mapping_file)
-		if mapping_file not in self.customMaps:
-			self.customMaps.append(mapping_file)
-			name = f"Custom - {os.path.basename(mapping_file)}"
-			index = self.assetMap.count()
-			self.assetMap.addItem(name)
-			action = QAction(name, self)
-			action.setCheckable(True)
-			action.setData(index)
-			self.mappingMenu.addAction(action)
-			self.mappingGroup.addAction(action)
-			self.mappingActions.append(action)
-			custom_index = len(self.customMaps) - 1
-		else:
-			custom_index = self.customMaps.index(mapping_file)
-
-		self.selectAssetMap(self.loadCustomMapIndex + 1 + custom_index)
-
-	def restoreMapSelection(self):
-		self.mappingActions[self.selectedMapIndex].setChecked(True)
-		previous_block_state = self.assetMap.blockSignals(True)
-		self.assetMap.setCurrentIndex(self.selectedMapIndex)
-		self.assetMap.blockSignals(previous_block_state)
 
 	def setMapControlsEnabled(self, enabled):
 		self.mappingMenu.setEnabled(enabled)
