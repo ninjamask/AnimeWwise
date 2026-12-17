@@ -2,6 +2,7 @@ import argparse
 import os
 import sys
 import json
+import csv
 import math
 import time
 import extract
@@ -341,6 +342,7 @@ class AnimeWwise(QMainWindow):
 
 		self.actionReset.triggered.connect(lambda: self.resetApp())
 		self.actionExit.triggered.connect(lambda: self.close())
+		self.actionExport_mapping.triggered.connect(self.exportMapping)
 
 		self.actionExpand_all.triggered.connect(lambda: self.treeWidget.expandAll())
 		self.actionCollapse_all.triggered.connect(lambda: self.treeWidget.collapseAll())
@@ -418,6 +420,7 @@ class AnimeWwise(QMainWindow):
 		self.actionExtract_All.setEnabled(state)
 		self.actionExpand_all.setEnabled(state)
 		self.actionCollapse_all.setEnabled(state)
+		self.actionExport_mapping.setEnabled(state and self.selectedMapIndex != 0)
 
 	def displaySize(self, size):
 		if size < 1024:
@@ -693,6 +696,66 @@ class AnimeWwise(QMainWindow):
 
 		self.treeWidget.setEditTriggers(QAbstractItemView.NoEditTriggers)
 		self.treeWidget.setDragDropMode(QAbstractItemView.NoDragDrop)
+
+	def getMappingData(self):
+		mapper = self.extract.mapper
+		if mapper is None:
+			raise ValueError("Select an asset map before exporting a mapping.")
+
+		mapping = {}
+
+		def add_mapped_files(node):
+			for filename, file_meta in node.get("files", []):
+				key = file_meta["original_name"].split(".")[0]
+				mapped_name = mapper.get_key(key)
+				if mapped_name is not None:
+					mapping[key] = mapped_name[0]
+			for folder in node.get("folders", {}).values():
+				add_mapped_files(folder)
+
+		add_mapped_files(self.fileStructure)
+		return dict(sorted(mapping.items()))
+
+	def writeMapping(self, path, export_format):
+		mapping = self.getMappingData()
+		if export_format == "json":
+			with open(path, "w", encoding="utf-8") as output:
+				json.dump(mapping, output, indent=2, ensure_ascii=False)
+				output.write("\n")
+			return
+
+		elif export_format == "tsv":
+			with open(path, "w", encoding="utf-8", newline="") as output:
+				writer = csv.writer(output, delimiter="\t", lineterminator="\n")
+				for key, mapped_name in mapping.items():
+					writer.writerow([key, mapped_name])
+			return
+
+		else:
+			raise ValueError(f"Unsupported mapping format: {export_format}")
+
+	def exportMapping(self):
+		path, selected_filter = QFileDialog.getSaveFileName(
+			self,
+			"Export mapping",
+			"",
+			"TSV mapping (*.tsv);;JSON mapping (*.json)"
+		)
+		if not path:
+			return
+
+		extension = os.path.splitext(path)[1].lower()
+		if extension in (".json", ".tsv"):
+			export_format = extension[1:]
+		else:
+			export_format = "json" if selected_filter.startswith("JSON") else "tsv"
+			path += f".{export_format}"
+
+		try:
+			self.writeMapping(path, export_format)
+		except (OSError, TypeError, ValueError, csv.Error) as error:
+			QMessageBox.warning(self, "Mapping export failed", str(error), QMessageBox.Ok)
+
 	def computeFolderSize(self, folder):
 		total_size = 0
 		

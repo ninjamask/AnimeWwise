@@ -1,4 +1,5 @@
 import os
+import json
 import tempfile
 import unittest
 from unittest.mock import Mock
@@ -22,6 +23,8 @@ class BrowseHarness:
 	addItems = AnimeWwise.addItems
 	getSelectedAudio = AnimeWwise.getSelectedAudio
 	updateAudioPreview = AnimeWwise.updateAudioPreview
+	getMappingData = AnimeWwise.getMappingData
+	writeMapping = AnimeWwise.writeMapping
 
 
 class BrowseAudioTests(unittest.TestCase):
@@ -66,6 +69,42 @@ class BrowseAudioTests(unittest.TestCase):
 				"original_name": "second.wem"
 			}
 		)
+
+	def test_mapping_exports_only_resolved_hash_to_name_entries(self):
+		class MapperStub:
+			def get_key(self, key):
+				return {
+					"voice": ["voice\\chapter4\\speaker\\line"],
+					"unknown": None
+				}.get(key)
+
+		harness = BrowseHarness()
+		harness.extract = Mock(mapper=MapperStub())
+		harness.fileStructure = {
+			"folders": {
+				"dialogue": {
+					"folders": {},
+					"files": [
+						["line.wem", {"original_name": "voice.wem"}],
+						["unknown.wem", {"original_name": "unknown.wem"}]
+					]
+				}
+			},
+			"files": []
+		}
+
+		with tempfile.TemporaryDirectory() as directory:
+			json_path = os.path.join(directory, "mapping.json")
+			tsv_path = os.path.join(directory, "mapping.tsv")
+			AnimeWwise.writeMapping(harness, json_path, "json")
+			AnimeWwise.writeMapping(harness, tsv_path, "tsv")
+
+			with open(json_path, encoding="utf-8") as exported:
+				mapping = json.load(exported)
+			self.assertEqual(mapping, {"voice": "voice\\chapter4\\speaker\\line"})
+
+			with open(tsv_path, encoding="utf-8", newline="") as exported:
+				self.assertEqual(exported.read(), "voice\tvoice\\chapter4\\speaker\\line\n")
 
 	def test_direct_audio_extraction_does_not_emit_stale_progress_callback(self):
 		class AllocatorStub:

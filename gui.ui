@@ -485,6 +485,8 @@ Subfolders are disabled in this mode, make sure to be in the correct place. For 
     </property>
     <addaction name="actionReset"/>
     <addaction name="separator"/>
+    <addaction name="actionExport_mapping"/>
+    <addaction name="separator"/>
     <addaction name="actionExit"/>
    </widget>
    <widget class="QMenu" name="menuExtract">
@@ -542,6 +544,14 @@ Subfolders are disabled in this mode, make sure to be in the correct place. For 
   <action name="actionReset">
    <property name="text">
     <string>Reset</string>
+   </property>
+  </action>
+  <action name="actionExport_mapping">
+   <property name="enabled">
+    <bool>false</bool>
+   </property>
+   <property name="text">
+    <string>Export mapping...</string>
    </property>
   </action>
   <action name="actionExit">
