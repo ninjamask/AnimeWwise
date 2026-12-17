@@ -8,7 +8,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt5.QtCore import QPoint, Qt
 from PyQt5.QtTest import QTest
-from PyQt5.QtWidgets import QApplication, QTreeWidget
+from PyQt5.QtWidgets import QApplication, QAbstractItemView, QTreeWidget
 
 from app import AnimeWwise, SeekSlider
 from extract import WwiseExtract
@@ -21,6 +21,7 @@ class BrowseHarness:
 	displaySize = AnimeWwise.displaySize
 	computeFolderSize = AnimeWwise.computeFolderSize
 	addItems = AnimeWwise.addItems
+	renameTreeItem = AnimeWwise.renameTreeItem
 	getSelectedAudio = AnimeWwise.getSelectedAudio
 	updateAudioPreview = AnimeWwise.updateAudioPreview
 	getMappingData = AnimeWwise.getMappingData
@@ -31,6 +32,52 @@ class BrowseAudioTests(unittest.TestCase):
 	@classmethod
 	def setUpClass(cls):
 		cls.application = QApplication.instance() or QApplication([])
+
+	def test_browse_tree_items_are_editable_and_renames_update_structure(self):
+		file_meta = {
+			"source": "audio.pck",
+			"offset": 4,
+			"size": 8,
+			"original_name": "sound.wem",
+			"metadata": {"duration": 1.0}
+		}
+		structure = {
+			"folders": {
+				"old-folder": {
+					"folders": {},
+					"files": [["old-file.wem", file_meta]]
+				}
+			},
+			"files": []
+		}
+		harness = BrowseHarness()
+		harness.fileStructure = structure
+		harness.meta_index = {"old-file.wem": file_meta}
+		harness.treeWidget.setEditTriggers(QAbstractItemView.EditKeyPressed)
+		AnimeWwise.addItems(harness, None, structure)
+
+		folder_item = harness.treeWidget.topLevelItem(0)
+		file_item = folder_item.child(0)
+		self.assertTrue(folder_item.flags() & Qt.ItemIsEditable)
+		self.assertTrue(file_item.flags() & Qt.ItemIsEditable)
+		self.assertEqual(
+			harness.treeWidget.editTriggers(),
+			QAbstractItemView.EditKeyPressed
+		)
+
+		folder_item.setText(0, "new-folder")
+		AnimeWwise.renameTreeItem(harness, folder_item, 0)
+		file_item.setText(0, "new-file.wem")
+		AnimeWwise.renameTreeItem(harness, file_item, 0)
+
+		self.assertIn("new-folder", structure["folders"])
+		self.assertNotIn("old-folder", structure["folders"])
+		self.assertEqual(
+			structure["folders"]["new-folder"]["files"][0][0],
+			"new-file.wem"
+		)
+		self.assertIn("new-file.wem", harness.meta_index)
+		self.assertNotIn("old-file.wem", harness.meta_index)
 
 	def test_selected_audio_metadata_matches_duplicate_filename(self):
 		first_file = {
@@ -105,6 +152,47 @@ class BrowseAudioTests(unittest.TestCase):
 
 			with open(tsv_path, encoding="utf-8", newline="") as exported:
 				self.assertEqual(exported.read(), "voice\tvoice\\chapter4\\speaker\\line\n")
+
+	def test_mapping_export_preserves_browse_tree_edits(self):
+		class MapperStub:
+			def get_key(self, key):
+				return ["original\\voice"]
+
+		harness = BrowseHarness()
+		harness.extract = Mock(mapper=MapperStub())
+		file_meta = {
+			"source": "audio.pck",
+			"offset": 4,
+			"size": 8,
+			"original_name": "voice.wem",
+			"metadata": {"duration": 1.0}
+		}
+		harness.fileStructure = {
+			"folders": {
+				"dialogue": {
+					"folders": {},
+					"files": [["line.wem", file_meta]]
+				}
+			},
+			"files": []
+		}
+		AnimeWwise.addItems(harness, None, harness.fileStructure)
+
+		folder_item = harness.treeWidget.topLevelItem(0)
+		file_item = folder_item.child(0)
+		folder_item.setText(0, "renamed-dialogue")
+		AnimeWwise.renameTreeItem(harness, folder_item, 0)
+		file_item.setText(0, "renamed-line.wem")
+		AnimeWwise.renameTreeItem(harness, file_item, 0)
+
+		with tempfile.TemporaryDirectory() as directory:
+			json_path = os.path.join(directory, "mapping.json")
+			AnimeWwise.writeMapping(harness, json_path, "json")
+
+			with open(json_path, encoding="utf-8") as exported:
+				mapping = json.load(exported)
+
+		self.assertEqual(mapping, {"voice": "renamed-dialogue\\renamed-line.wem"})
 
 	def test_direct_audio_extraction_does_not_emit_stale_progress_callback(self):
 		class AllocatorStub:

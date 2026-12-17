@@ -15,7 +15,7 @@ from requests import get
 from PyQt5.QtGui import QTextCursor
 from PyQt5.QtCore import QObject, pyqtSignal, pyqtSlot, QThread, QMetaType, Qt, QProcess, QUrl
 from PyQt5.QtMultimedia import QMediaContent, QMediaPlayer
-from PyQt5.QtWidgets import QDesktopWidget, QDialog, QMessageBox, QMainWindow, QApplication, QFileDialog, QHeaderView, QAbstractItemView, QTreeWidgetItem, QAction, QActionGroup, QLabel, QPushButton, QSlider, QStyle, QStyleOptionSlider
+from PyQt5.QtWidgets import QDesktopWidget, QDialog, QMessageBox, QMainWindow, QApplication, QFileDialog, QHeaderView, QAbstractItemView, QTreeWidgetItem, QAction, QActionGroup, QLabel, QPushButton, QSlider, QStyle, QStyleOptionSlider, QMenu
 
 QMetaType.type("QTextCursor")
 
@@ -694,7 +694,7 @@ class AnimeWwise(QMainWindow):
 
 		self.treeWidget.setHeaderHidden(False)
 
-		self.treeWidget.setEditTriggers(QAbstractItemView.NoEditTriggers)
+		self.treeWidget.setEditTriggers(QAbstractItemView.EditKeyPressed)
 		self.treeWidget.setDragDropMode(QAbstractItemView.NoDragDrop)
 
 	def getMappingData(self):
@@ -704,14 +704,25 @@ class AnimeWwise(QMainWindow):
 
 		mapping = {}
 
-		def add_mapped_files(node):
+		def add_mapped_files(node, folder_path=None, folder_edited=False):
+			if folder_path is None:
+				folder_path = []
 			for filename, file_meta in node.get("files", []):
 				key = file_meta["original_name"].split(".")[0]
-				mapped_name = mapper.get_key(key)
-				if mapped_name is not None:
-					mapping[key] = mapped_name[0]
-			for folder in node.get("folders", {}).values():
-				add_mapped_files(folder)
+				if file_meta.get("_tree_edited") or folder_edited:
+					mapped_name = "\\".join([*folder_path, filename])
+				else:
+					resolved_name = mapper.get_key(key)
+					if resolved_name is None:
+						continue
+					mapped_name = resolved_name[0]
+				mapping[key] = mapped_name
+			for folder_name, folder in node.get("folders", {}).items():
+				add_mapped_files(
+					folder,
+					[*folder_path, folder_name],
+					folder_edited or bool(folder.get("_tree_edited"))
+				)
 
 		add_mapped_files(self.fileStructure)
 		return dict(sorted(mapping.items()))
@@ -817,6 +828,21 @@ class AnimeWwise(QMainWindow):
 		self.audioProcess.errorOccurred.connect(self.handleAudioConversionError)
 		self.treeWidget.itemClicked.connect(self.updateAudioPreview)
 		self.treeWidget.itemDoubleClicked.connect(self.playSelectedAudio)
+		self.treeWidget.itemChanged.connect(self.renameTreeItem)
+		self.treeWidget.setContextMenuPolicy(Qt.CustomContextMenu)
+		self.treeWidget.customContextMenuRequested.connect(self.showTreeContextMenu)
+
+	def showTreeContextMenu(self, position):
+		item = self.treeWidget.itemAt(position)
+		if item is None:
+			return
+
+		self.treeWidget.setCurrentItem(item)
+		menu = QMenu(self.treeWidget)
+		rename_action = menu.addAction("Rename")
+		action = menu.exec_(self.treeWidget.viewport().mapToGlobal(position))
+		if action == rename_action:
+			self.treeWidget.editItem(item, 0)
 
 	def getSelectedAudio(self):
 		item = self.treeWidget.currentItem()
@@ -960,11 +986,71 @@ class AnimeWwise(QMainWindow):
 			self.audioTempDir.cleanup()
 			self.audioTempDir = None
 
+	def renameTreeItem(self, item, column):
+		if column != 0 or getattr(self, "_renamingTreeItem", False):
+			return
+
+		new_name = item.text(0).strip()
+		item_type = item.data(0, Qt.UserRole + 2)
+		old_name = item.data(0, Qt.UserRole + 1)
+		if not new_name:
+			self._renamingTreeItem = True
+			item.setText(0, old_name)
+			self._renamingTreeItem = False
+			return
+		if new_name == old_name:
+			return
+
+		parent = item.parent()
+		sibling_count = parent.childCount() if parent is not None else self.treeWidget.topLevelItemCount()
+		for index in range(sibling_count):
+			sibling = parent.child(index) if parent is not None else self.treeWidget.topLevelItem(index)
+			if sibling is not item and sibling.text(0) == new_name:
+				self._renamingTreeItem = True
+				item.setText(0, old_name)
+				self._renamingTreeItem = False
+				return
+
+		def get_node(folder_path):
+			node = self.fileStructure
+			for folder_name in folder_path:
+				node = node["folders"][folder_name]
+			return node
+
+		folder_path = []
+		current = parent
+		while current is not None:
+			folder_path.insert(0, current.text(0))
+			current = current.parent()
+
+		if item_type == "folder":
+			node = get_node(folder_path)
+			if old_name not in node["folders"]:
+				return
+			node["folders"][new_name] = node["folders"].pop(old_name)
+			node["folders"][new_name]["_tree_edited"] = True
+		elif item_type == "file":
+			node = get_node(folder_path)
+			file_meta = item.data(0, Qt.UserRole)
+			for index, (filename, metadata) in enumerate(node["files"]):
+				if filename == old_name:
+					node["files"][index] = (new_name, metadata)
+					break
+			file_meta["_tree_edited"] = True
+
+			if hasattr(self, "meta_index"):
+				self.meta_index.pop(old_name, None)
+				self.meta_index[new_name] = file_meta
+
+		item.setData(0, Qt.UserRole + 1, new_name)
+
 	def addItems(self, parent, element):
 		for folder_name in sorted(element.get("folders", {}).keys()):
 			folder_content = element["folders"][folder_name]
 			folder_item = QTreeWidgetItem([folder_name, "", self.displaySize(self.computeFolderSize(folder_content)), "", ""])
-			folder_item.setFlags(folder_item.flags() | Qt.ItemIsTristate | Qt.ItemIsUserCheckable)
+			folder_item.setData(0, Qt.UserRole + 1, folder_name)
+			folder_item.setData(0, Qt.UserRole + 2, "folder")
+			folder_item.setFlags(folder_item.flags() | Qt.ItemIsEditable | Qt.ItemIsTristate | Qt.ItemIsUserCheckable)
 			folder_item.setCheckState(0, Qt.Unchecked)
 			if parent is None:
 				self.treeWidget.addTopLevelItem(folder_item)
@@ -976,7 +1062,9 @@ class AnimeWwise(QMainWindow):
 			file_meta = file[1]
 			file_item = QTreeWidgetItem([file[0], f'{round(file_meta["metadata"]["duration"], 1)} seconds', self.displaySize(file_meta["size"]), file_meta["source"], str(hex(file_meta["offset"]))])
 			file_item.setData(0, Qt.UserRole, file_meta)
-			file_item.setFlags(file_item.flags() | Qt.ItemIsUserCheckable)
+			file_item.setData(0, Qt.UserRole + 1, file[0])
+			file_item.setData(0, Qt.UserRole + 2, "file")
+			file_item.setFlags(file_item.flags() | Qt.ItemIsEditable | Qt.ItemIsUserCheckable)
 			file_item.setCheckState(0, Qt.Unchecked)
 			if parent is None:
 				self.treeWidget.addTopLevelItem(file_item)
