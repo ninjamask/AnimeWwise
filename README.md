@@ -80,6 +80,8 @@ python app.py --input "D:\path\to\audio" --include-subfolders
 7. After that, you can browse the files you loaded, if you messed up and wanna go back, you can select File > Reset to unload everything and go back to the starting screen.
    ![image](https://github.com/user-attachments/assets/73e2ece9-9fa7-4149-8674-762adb1ef50c)
 
+   Select an audio file and use the player controls below the file list to play, pause, stop, or seek through it. Double-clicking a file also starts playback.
+
 > [!WARNING]
 > The duration indicator is known to produce wrong results on music files or sfx, please take note when using it
 
